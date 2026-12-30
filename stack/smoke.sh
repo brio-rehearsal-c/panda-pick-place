@@ -23,7 +23,7 @@ python3 "${HERE}/request.py" '{"robot":"robot","instruction":"reach","job":{"pre
 PICK_PLACE_PRESS_MODE=reach PICK_PLACE_BASE_Z=0.5 timeout 120 python3 -u "${HERE}/pick_place_server.py" --once --ros-args -p use_sim_time:=false \
   || { echo "SMOKE FAILED (reach)"; tail -n 80 /tmp/move_group.log; exit 1; }
 python3 "${HERE}/request.py" '{"robot":"robot","instruction":"smoke","job":{"pick":[1.5,1.0,0.65],"place":[1.3,1.4,0.65]},"start":{"robot":[1.0,1.0,0.0]}}'
-if PICK_PLACE_OBSTACLES='[{"id":"table","position":[1.55,1.0,0.3],"size":[0.6,1.0,0.57]}]' PICK_PLACE_BASE_Z=0.2 timeout 240 python3 -u "${HERE}/pick_place_server.py" --once --ros-args -p use_sim_time:=false; then
+if PICK_PLACE_BASE_Z=0.2 timeout 240 python3 -u "${HERE}/pick_place_server.py" --once --ros-args -p use_sim_time:=false; then
   echo "SMOKE PASSED"
 else
   echo "SMOKE FAILED"; tail -n 150 /tmp/move_group.log; tail -n 40 /tmp/control.log; exit 1

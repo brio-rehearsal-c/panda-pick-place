@@ -1,0 +1,28 @@
+# What Brio tests on every push: the Panda picks an object up and puts it somewhere else.
+benchmark = "bm_af9792d65012"
+
+[[containers]]
+name = "stack"
+dockerfile = "Dockerfile"
+context = "."
+# Our own table world: the arm stands on the floor; cubes are gripped just above their centre.
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_GRASP_DZ=0.005 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/table_world.json exec /root/ws/src/pymoveit2/stack/start.sh"]
+
+[ros2]
+wait_for = "none"
+
+[ros2.publish]
+joint_states = { type = "JointState", groups = ["arm", "fingers"], names = ["panda_joint1", "panda_joint2", "panda_joint3", "panda_joint4", "panda_joint5", "panda_joint6", "panda_joint7", "panda_finger_joint1", "panda_finger_joint2"] }
+
+[ros2.subscribe]
+"panda_arm_controller/follow_joint_trajectory" = { type = "FollowJointTrajectory", group = "arm" }
+"panda_hand_controller/gripper_cmd" = { type = "GripperCommand", group = "fingers" }
+
+[request]
+command = ["python3", "/root/ws/src/pymoveit2/stack/request.py"]
+container = "stack"
+timeout_s = 10
+
+[run.mujoco]
+real_time = true
+warmup_s = 45
