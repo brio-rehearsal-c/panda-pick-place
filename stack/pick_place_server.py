@@ -35,6 +35,11 @@ PRESS_HOLD_S = float(os.environ.get("PICK_PLACE_PRESS_HOLD_S", "1.0"))
 # Height (room frame) at which things are gripped in this cell, when it is always the same
 # (cubes lying on one table); empty = use the z of the pick point given.
 PICK_Z = os.environ.get("PICK_PLACE_PICK_Z", "")
+# Same for putting down: the height (room frame) of the thing's centre once it stands where it goes.
+PLACE_Z = os.environ.get("PICK_PLACE_PLACE_Z", "")
+# How free-space moves are planned: "pilz" = Pilz PTP (the same path every time; OMPL only if
+# that path is not possible), "ompl" = OMPL's sampling planner (a different path every time).
+PLANNER = os.environ.get("PICK_PLACE_PLANNER", "pilz")
 TCP_OFFSET = 0.1034  # panda_link8 / panda_hand -> between the fingertips
 # Hand pointing straight down, fingers opening along the base's y axis.
 DOWN_XYZW = [0.9238795, -0.3826834, 0.0, 0.0]
@@ -65,6 +70,7 @@ class PickPlace:
         arm.max_acceleration = 0.6
         arm.allowed_planning_time = 3.0
         arm.num_planning_attempts = 5
+        self.use_planner("ompl")
         self.ee = str(arm.end_effector_name)
         self.tcp_offset = 0.0 if "tcp" in self.ee else TCP_OFFSET
         self.gripper = GripperCommand(
@@ -81,6 +87,13 @@ class PickPlace:
         self.scene_for = None
         log(self.node, f"ready: group={arm.group_name} end_effector={self.ee} "
                        f"base_link={arm.base_link_name} tcp_offset={self.tcp_offset}")
+
+    def use_planner(self, which):
+        arm = self.robot.arm
+        if which == "pilz":
+            arm.pipeline_id, arm.planner_id = "pilz_industrial_motion_planner", "PTP"
+        else:
+            arm.pipeline_id, arm.planner_id = "ompl", ""
 
     # -- frames -------------------------------------------------------------------------
     def to_base(self, p):
@@ -136,7 +149,7 @@ class PickPlace:
 
     def approach(self, point, what):
         for hover in HOVERS:
-            if self.move(point, hover, what=f"above {what}", tries=1):
+            if self.move(point, hover, what=f"above {what}", tries=2 if PLANNER == "pilz" else 1):
                 return hover
         return None
 
@@ -169,12 +182,17 @@ class PickPlace:
             if self.superseded():
                 log(self.node, 'a newer job is waiting; dropping this one')
                 return False
+            straight = cartesian and attempt == 0
+            planner = "pilz" if PLANNER == "pilz" and attempt == 0 else "ompl"
+            self.use_planner(planner)
             ok = self.robot.move_to_pose(
-                position=target, quat_xyzw=self.down_xyzw(), cartesian=cartesian and attempt == 0,
+                position=target, quat_xyzw=self.down_xyzw(), cartesian=straight,
                 tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
             )
+            self.use_planner("ompl")
             if ok:
-                log(self.node, f"moved: {what} -> {[round(v, 3) for v in target]}")
+                how = "straight line" if straight else planner
+                log(self.node, f"moved: {what} -> {[round(v, 3) for v in target]} ({how})")
                 return True
             log(self.node, f"move failed ({what}, attempt {attempt}): {self.robot.last_failure()}")
         return False
@@ -205,6 +223,8 @@ class PickPlace:
         pick, place = self.to_base(job["pick"]), self.to_base(job["place"])
         if PICK_Z:
             pick[2] = float(PICK_Z) - BASE_Z
+        if PLACE_Z:
+            place[2] = float(PLACE_Z) - BASE_Z
         log(self.node, f"pick {pick} place {place} (arm frame)")
         self.add_obstacles()
         self.grip(close=False)
