@@ -1,16 +1,15 @@
-# What Brio tests on every push: in our own table world the Panda picks a cube up and puts it
-# somewhere else. The reach benchmark in Brio's factory room: brio.g1-reach.toml.
-benchmark = "bm_393cae862f53"
-# 2 of this benchmark's 18 tests start with the cube not where the job says it is (reported to
-# Brio support); until the benchmark is fixed a run passes at 16 of 18.
-min_success = 0.85
+# What Brio tests on every push: in our own table cell (one 5 cm cube, one pad) the Panda picks
+# the cube from the table and puts it on the pad. Earlier three-cube benchmark: bm_393cae862f53.
+# The reach benchmark in Brio's factory room: brio.g1-reach.toml.
+benchmark = "bm_2ce969c4a155"
 
 [[containers]]
 name = "stack"
 dockerfile = "Dockerfile"
 context = "."
-# Our own table world: the arm stands on the floor; cubes (4 cm, on the 0.40 m table top) are gripped just above their centre, z = 0.42.
-command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_PICK_Z=0.42 PICK_PLACE_GRASP_DZ=0.012 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/table_world.json exec /root/ws/src/pymoveit2/stack/start.sh"]
+# Our own cell: the arm stands on the floor; the cube (5 cm, on the 0.40 m table top) is gripped just
+# above its centre (z 0.425) and let go with its centre 1 cm above where it rests on the pad (0.435).
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_PICK_Z=0.425 PICK_PLACE_PLACE_Z=0.435 PICK_PLACE_GRASP_DZ=0.008 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/cell_world.json exec /root/ws/src/pymoveit2/stack/start.sh"]
 
 [ros2]
 wait_for = "none"
