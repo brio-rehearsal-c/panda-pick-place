@@ -49,6 +49,9 @@ RETRY_TURNED = os.environ.get("PICK_PLACE_RETRY_TURNED", "1") == "1"
 STRAIGHT_SPEED = os.environ.get("PICK_PLACE_STRAIGHT_SPEED", "")
 # How far above its resting height a thing is let go (m).
 DROP = float(os.environ.get("PICK_PLACE_DROP", "0.01"))
+# Go to each point by way of the ready pose turned towards it (joint 1 = its bearing), so the hand
+# arrives from above and never sweeps sideways through what stands on the table.
+VIA_READY = os.environ.get("PICK_PLACE_VIA_READY", "0") == "1"
 TCP_OFFSET = 0.1034  # panda_link8 / panda_hand -> between the fingertips
 # Hand pointing straight down, fingers opening along the base's y axis.
 DOWN_XYZW = [0.9238795, -0.3826834, 0.0, 0.0]
@@ -159,7 +162,30 @@ class PickPlace:
     def superseded(self):
         return bool(glob.glob(os.path.join(QUEUE, "*.json")))
 
+    def via_ready(self, point, what):
+        arm = self.robot.arm
+        bearing = math.atan2(point[1], point[0])
+        quat = self.down_xyzw()
+        psi = 2.0 * math.atan2(quat[1], quat[0])
+        q = list(READY)
+        q[0] = max(-2.8, min(2.8, bearing))
+        q[6] = max(-2.7, min(2.7, bearing - psi))
+        start = self.arm_at_rest()
+        self.use_planner("pilz")
+        try:
+            trajectory = arm.plan(joint_positions=q, start_joint_state=start, timeout_sec=10.0)
+            ok = (trajectory is not None and bool(arm.execute(trajectory))
+                  and bool(arm.wait_until_executed(timeout_sec=40.0)))
+        except Exception as error:
+            log(self.node, f"ready pose error: {type(error).__name__}: {error}")
+            ok = False
+        self.use_planner("ompl")
+        log(self.node, f"ready pose towards {what} (joint 1 {q[0]:.2f}, joint 7 {q[6]:.2f}): {ok}")
+        return ok
+
     def approach(self, point, what):
+        if VIA_READY:
+            self.via_ready(point, what)
         for hover in HOVERS:
             if self.move(point, hover, what=f"above {what}", tries=2 if PLANNER == "pilz" else 1):
                 return hover

@@ -7,9 +7,11 @@ benchmark = "bm_31d1438264fc"
 name = "stack"
 dockerfile = "Dockerfile"
 context = "."
+# The robot on Brio for this benchmark is panda-drill: the same model with a stronger finger spring
+# (2000 N/m instead of the Menagerie model's 100 N/m, which lets a 7.6 cm drill slide out).
 # The drill is held by its top body: 2.7 cm behind its origin along its own x, fingertips 3.5 cm below
 # its top (hand 8.6 cm above the origin), fingers across its y axis as the job's pick_yaw says.
-command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.8 PICK_PLACE_PICK_Z=0.914 PICK_PLACE_PLACE_Z=0.914 PICK_PLACE_GRASP_DZ=0.086 PICK_PLACE_GRASP_DX=-0.027 PICK_PLACE_RETRY_TURNED=0 PICK_PLACE_STRAIGHT_SPEED=0.3 PICK_PLACE_DROP=0.004 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/g1_factory_drill.json exec /root/ws/src/pymoveit2/stack/start.sh"]
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.8 PICK_PLACE_PICK_Z=0.914 PICK_PLACE_PLACE_Z=0.914 PICK_PLACE_GRASP_DZ=0.086 PICK_PLACE_GRASP_DX=-0.027 PICK_PLACE_RETRY_TURNED=0 PICK_PLACE_VIA_READY=1 PICK_PLACE_STRAIGHT_SPEED=0.3 PICK_PLACE_DROP=0.004 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/g1_factory_drill.json exec /root/ws/src/pymoveit2/stack/start.sh"]
 
 [ros2]
 wait_for = "none"

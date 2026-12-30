@@ -33,7 +33,7 @@ home
 # The drill of Brio's g1-factory room: turned a little, held 2.7 cm off its origin, carried to the other table.
 python3 "${HERE}/request.py" '{"robot":"robot","instruction":"drill","job":{"pick":[-2.80,0.02,0.914],"pick_yaw":0.12,"place":[-3.3,0.9,0.914]},"start":{"robot":[-3.29,0.36,44.0]}}'
 PICK_PLACE_BASE_Z=0.8 PICK_PLACE_GRASP_DZ=0.086 PICK_PLACE_GRASP_DX=-0.027 PICK_PLACE_RETRY_TURNED=0 \
-  PICK_PLACE_STRAIGHT_SPEED=0.3 PICK_PLACE_DROP=0.004 PICK_PLACE_OBSTACLES_FILE="${HERE}/g1_factory_drill.json" \
+  PICK_PLACE_VIA_READY=1 PICK_PLACE_STRAIGHT_SPEED=0.3 PICK_PLACE_DROP=0.004 PICK_PLACE_OBSTACLES_FILE="${HERE}/g1_factory_drill.json" \
   timeout 240 python3 -u "${HERE}/pick_place_server.py" --once --ros-args -p use_sim_time:=false \
   || { echo "SMOKE FAILED (drill)"; tail -n 150 /tmp/move_group.log; exit 1; }
 home
