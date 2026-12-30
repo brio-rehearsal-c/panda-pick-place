@@ -21,7 +21,16 @@ HOVER = float(os.environ.get("PICK_PLACE_HOVER", "0.12"))  # approach height abo
 GRASP_DZ = float(os.environ.get("PICK_PLACE_GRASP_DZ", "0.0"))  # grip this far above the point given
 # Direction the fingers open along, as an angle in the room (deg): 90 = the room's y axis.
 FINGER_AXIS_DEG = float(os.environ.get("PICK_PLACE_FINGER_AXIS_DEG", "90.0"))
+# Fixed things in the room the planner must stay clear of, as JSON:
+# [{"id": "table", "position": [x, y, z], "size": [sx, sy, sz]}, ...] (room frame, metres).
+# PICK_PLACE_OBSTACLES_FILE names a file with the same list.
+OBSTACLES = json.loads(os.environ.get("PICK_PLACE_OBSTACLES", "[]"))
+if os.environ.get("PICK_PLACE_OBSTACLES_FILE"):
+    with open(os.environ["PICK_PLACE_OBSTACLES_FILE"]) as _f:
+        OBSTACLES = json.load(_f)
+HOVERS = [HOVER, 0.07, 0.04]  # lower approach heights to fall back on near the edge of reach
 PRESS_DEPTH = float(os.environ.get("PICK_PLACE_PRESS_DEPTH", "0.01"))  # how far past the point to push
+PRESS_MODE = os.environ.get("PICK_PLACE_PRESS_MODE", "press")  # "press", or "reach": go there and stay
 PRESS_HOLD_S = float(os.environ.get("PICK_PLACE_PRESS_HOLD_S", "1.0"))
 TCP_OFFSET = 0.1034  # panda_link8 / panda_hand -> between the fingertips
 # Hand pointing straight down, fingers opening along the base's y axis.
@@ -65,6 +74,8 @@ class PickPlace:
             gripper_command_action_name=GRIPPER_ACTION,
         )
         self.base = [0.0, 0.0, 0.0]  # x, y, yaw (deg) of the arm's base in the room
+        self.finger_axis = FINGER_AXIS_DEG
+        self.scene_for = None
         log(self.node, f"ready: group={arm.group_name} end_effector={self.ee} "
                        f"base_link={arm.base_link_name} tcp_offset={self.tcp_offset}")
 
@@ -78,16 +89,83 @@ class PickPlace:
 
     def down_xyzw(self):
         """Hand straight down, fingers opening along FINGER_AXIS_DEG of the room."""
-        theta = FINGER_AXIS_DEG - self.base[2] + 90.0  # yaw of the hand in the arm's frame
+        theta = self.finger_axis - self.base[2] + 90.0  # yaw of the hand in the arm's frame
         psi = theta - 45.0  # panda_link8 is 45 deg off the hand
         psi = (psi + 45.0 + 90.0) % 180.0 - 90.0 - 45.0  # the equivalent grasp nearest the usual one
         half = math.radians(psi) / 2.0
         return [math.cos(half), math.sin(half), 0.0, 0.0]
 
+    def add_obstacles(self):
+        """Tell MoveIt 2 about the fixed things around the arm (once per place the arm stands)."""
+        if not OBSTACLES or self.scene_for == tuple(self.base):
+            return
+        half = math.radians(-self.base[2]) / 2.0
+        for o in OBSTACLES:
+            try:
+                size = [float(v) for v in o["size"]]
+                pos = self.to_base(o["position"])
+                self.robot.arm.add_collision_box(
+                    id=str(o["id"]), size=size, position=pos,
+                    quat_xyzw=[0.0, 0.0, math.sin(half), math.cos(half)],
+                )
+                log(self.node, f"obstacle {o['id']}: {[round(v, 3) for v in pos]} size {size}")
+            except Exception as error:
+                log(self.node, f"obstacle {o.get('id')} not added: {type(error).__name__}: {error}")
+        try:
+            self.robot.arm.update_planning_scene(timeout_sec=2.0)
+        except Exception as error:
+            log(self.node, f"planning scene not confirmed: {type(error).__name__}: {error}")
+        self.scene_for = tuple(self.base)
+
+    def finger_gap(self):
+        """Distance between the fingers (m), or None if unknown."""
+        try:
+            state = self.gripper.joint_state
+            gap = 0.0
+            for name in ("panda_finger_joint1", "panda_finger_joint2"):
+                gap += float(state.position[list(state.name).index(name)])
+            return gap
+        except Exception:
+            return None
+
+    def superseded(self):
+        return bool(glob.glob(os.path.join(QUEUE, "*.json")))
+
+    def approach(self, point, what):
+        for hover in HOVERS:
+            if self.move(point, hover, what=f"above {what}", tries=1):
+                return hover
+        return None
+
+    def grasp(self, pick):
+        """Grip what is at `pick`; if the fingers close on nothing, try again turned a quarter."""
+        hover = None
+        for turn in (0.0, 90.0):
+            self.finger_axis = FINGER_AXIS_DEG + turn
+            hover = self.approach(pick, "pick")
+            if hover is None:
+                return None
+            if not self.move(pick, 0.0, cartesian=True, what="down to pick"):
+                return None
+            self.grip(close=True)
+            gap = self.finger_gap()
+            log(self.node, f"finger gap after closing: {gap}")
+            if not self.move(pick, hover, cartesian=True, what="lift"):
+                return None
+            gap = self.finger_gap()
+            if gap is None or gap > 0.008:
+                return hover
+            log(self.node, f"nothing in the hand (gap {gap:.4f}); trying the other way round")
+            self.grip(close=False)
+        return hover
+
     # -- motions ------------------------------------------------------------------------
-    def move(self, point, lift=0.0, cartesian=False, what=""):
+    def move(self, point, lift=0.0, cartesian=False, what="", tries=3):
         target = [point[0], point[1], point[2] + lift + GRASP_DZ + self.tcp_offset]
-        for attempt in range(3):
+        for attempt in range(tries):
+            if self.superseded():
+                log(self.node, 'a newer job is waiting; dropping this one')
+                return False
             ok = self.robot.move_to_pose(
                 position=target, quat_xyzw=self.down_xyzw(), cartesian=cartesian and attempt == 0,
                 tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
@@ -122,27 +200,39 @@ class PickPlace:
             return False
         pick, place = self.to_base(job["pick"]), self.to_base(job["place"])
         log(self.node, f"pick {pick} place {place} (arm frame)")
+        self.add_obstacles()
         self.grip(close=False)
-        steps = [
-            lambda: self.move(pick, HOVER, what="above pick"),
-            lambda: self.move(pick, 0.0, cartesian=True, what="down to pick"),
-            lambda: (self.grip(close=True), True)[1],
-            lambda: self.move(pick, HOVER, cartesian=True, what="lift"),
-            lambda: self.move(place, HOVER, what="above place"),
-            lambda: self.move(place, 0.01, cartesian=True, what="down to place"),
-            lambda: (self.grip(close=False), True)[1],
-            lambda: self.move(place, HOVER, cartesian=True, what="retreat"),
-        ]
-        for step in steps:
-            if not step():
-                log(self.node, "job FAILED")
-                return False
+        if self.grasp(pick) is None:
+            log(self.node, "job FAILED")
+            return False
+        ok = (
+            self.approach(place, "place") is not None
+            and self.move(place, 0.01, cartesian=True, what="down to place")
+        )
+        self.grip(close=False)
+        self.finger_axis = FINGER_AXIS_DEG
+        if not ok:
+            log(self.node, "job FAILED")
+            return False
+        self.move(place, HOVERS[1], cartesian=True, what="retreat", tries=1)
         log(self.node, "job DONE")
         return True
 
     def press(self, point):
         """Push a point (a button) with the closed fingertips, coming at it horizontally from the base."""
         p = self.to_base(point)
+        if PRESS_MODE == "reach":
+            # Bring the hand itself (panda_hand's origin, where link8 is) to the point, hand down, and stay.
+            for attempt in range(3):
+                if self.robot.move_to_pose(position=p, quat_xyzw=self.down_xyzw(),
+                                           tolerance_position=0.003, tolerance_orientation=0.02,
+                                           timeout_sec=40.0):
+                    log(self.node, f"moved: reach -> {[round(v, 3) for v in p]}; holding")
+                    log(self.node, "job DONE")
+                    return True
+                log(self.node, f"move failed (reach, attempt {attempt}): {self.robot.last_failure()}")
+            log(self.node, "job FAILED")
+            return False
         phi = math.atan2(p[1], p[0])
         d = [math.cos(phi), math.sin(phi)]
         a = math.sqrt(0.5)

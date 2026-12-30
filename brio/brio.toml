@@ -6,7 +6,7 @@ name = "stack"
 dockerfile = "Dockerfile"
 context = "."
 # Our own table world: the arm stands on the floor; cubes are gripped just above their centre.
-command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_GRASP_DZ=0.005 exec /root/ws/src/pymoveit2/stack/start.sh"]
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_GRASP_DZ=0.005 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/table_world.json exec /root/ws/src/pymoveit2/stack/start.sh"]
 
 [ros2]
 wait_for = "none"
