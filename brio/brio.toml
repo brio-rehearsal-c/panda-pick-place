@@ -1,11 +1,12 @@
 # What Brio tests on every push: the Panda picks an object up and puts it somewhere else.
-benchmark = "bm_3a7f19b4ee8b"
+benchmark = "bm_a7d563b1c9b2"
 
 [[containers]]
 name = "stack"
 dockerfile = "Dockerfile"
 context = "."
-command = ["/root/ws/src/pymoveit2/stack/start.sh"]
+# The arm's stand is 0.8 m tall in this room; the drill is gripped 8 cm above its centre.
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.8 PICK_PLACE_GRASP_DZ=0.08 exec /root/ws/src/pymoveit2/stack/start.sh"]
 
 [ros2]
 wait_for = "none"

@@ -18,6 +18,9 @@ from pymoveit2 import GripperCommand, connect
 QUEUE = os.environ.get("PICK_PLACE_QUEUE", "/tmp/pick_place_queue")
 BASE_Z = float(os.environ.get("PICK_PLACE_BASE_Z", "0.0"))  # height of panda_link0 in the room
 HOVER = float(os.environ.get("PICK_PLACE_HOVER", "0.12"))  # approach height above a point
+GRASP_DZ = float(os.environ.get("PICK_PLACE_GRASP_DZ", "0.0"))  # grip this far above the point given
+# Direction the fingers open along, as an angle in the room (deg): 90 = the room's y axis.
+FINGER_AXIS_DEG = float(os.environ.get("PICK_PLACE_FINGER_AXIS_DEG", "90.0"))
 TCP_OFFSET = 0.1034  # panda_link8 / panda_hand -> between the fingertips
 # Hand pointing straight down, fingers opening along the base's y axis.
 DOWN_XYZW = [0.9238795, -0.3826834, 0.0, 0.0]
@@ -71,12 +74,20 @@ class PickPlace:
         c, s = math.cos(-yaw), math.sin(-yaw)
         return [c * x - s * y, s * x + c * y, z]
 
+    def down_xyzw(self):
+        """Hand straight down, fingers opening along FINGER_AXIS_DEG of the room."""
+        theta = FINGER_AXIS_DEG - self.base[2] + 90.0  # yaw of the hand in the arm's frame
+        psi = theta - 45.0  # panda_link8 is 45 deg off the hand
+        psi = (psi + 45.0 + 90.0) % 180.0 - 90.0 - 45.0  # the equivalent grasp nearest the usual one
+        half = math.radians(psi) / 2.0
+        return [math.cos(half), math.sin(half), 0.0, 0.0]
+
     # -- motions ------------------------------------------------------------------------
     def move(self, point, lift=0.0, cartesian=False, what=""):
-        target = [point[0], point[1], point[2] + lift + self.tcp_offset]
+        target = [point[0], point[1], point[2] + lift + GRASP_DZ + self.tcp_offset]
         for attempt in range(3):
             ok = self.robot.move_to_pose(
-                position=target, quat_xyzw=DOWN_XYZW, cartesian=cartesian and attempt == 0,
+                position=target, quat_xyzw=self.down_xyzw(), cartesian=cartesian and attempt == 0,
                 tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
             )
             if ok:
