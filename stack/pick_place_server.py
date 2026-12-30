@@ -32,6 +32,9 @@ HOVERS = [HOVER, 0.07, 0.04]  # lower approach heights to fall back on near the 
 PRESS_DEPTH = float(os.environ.get("PICK_PLACE_PRESS_DEPTH", "0.01"))  # how far past the point to push
 PRESS_MODE = os.environ.get("PICK_PLACE_PRESS_MODE", "press")  # "press", or "reach": go there and stay
 PRESS_HOLD_S = float(os.environ.get("PICK_PLACE_PRESS_HOLD_S", "1.0"))
+# Height (room frame) at which things are gripped in this cell, when it is always the same
+# (cubes lying on one table); empty = use the z of the pick point given.
+PICK_Z = os.environ.get("PICK_PLACE_PICK_Z", "")
 TCP_OFFSET = 0.1034  # panda_link8 / panda_hand -> between the fingertips
 # Hand pointing straight down, fingers opening along the base's y axis.
 DOWN_XYZW = [0.9238795, -0.3826834, 0.0, 0.0]
@@ -194,11 +197,14 @@ class PickPlace:
             log(self.node, f"base in the room: {self.base}")
         job = request.get("job") or {}
         if "press" in job:
+            self.add_obstacles()
             return self.press(job["press"])
         if "pick" not in job or "place" not in job:
             log(self.node, f"no pick/place in job: {job!r}")
             return False
         pick, place = self.to_base(job["pick"]), self.to_base(job["place"])
+        if PICK_Z:
+            pick[2] = float(PICK_Z) - BASE_Z
         log(self.node, f"pick {pick} place {place} (arm frame)")
         self.add_obstacles()
         self.grip(close=False)

@@ -6,8 +6,8 @@ benchmark = "bm_393cae862f53"
 name = "stack"
 dockerfile = "Dockerfile"
 context = "."
-# Our own table world: the arm stands on the floor; cubes are gripped just above their centre.
-command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_GRASP_DZ=0.005 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/table_world.json exec /root/ws/src/pymoveit2/stack/start.sh"]
+# Our own table world: the arm stands on the floor; cubes (4 cm, on the 0.40 m table top) are gripped just above their centre, z = 0.42.
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_PICK_Z=0.42 PICK_PLACE_GRASP_DZ=0.005 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/table_world.json exec /root/ws/src/pymoveit2/stack/start.sh"]
 
 [ros2]
 wait_for = "none"
