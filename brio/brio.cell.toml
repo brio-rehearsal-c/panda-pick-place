@@ -1,0 +1,31 @@
+# What Brio tests on every push: in our own table cell (one 5 cm cube, one pad) the Panda picks
+# the cube from the table and puts it on the pad. Earlier three-cube benchmark: bm_393cae862f53.
+# The reach benchmark in Brio's factory room: brio.g1-reach.toml.
+benchmark = "bm_2ce969c4a155"
+
+[[containers]]
+name = "stack"
+dockerfile = "Dockerfile"
+context = "."
+# Our own cell: the arm stands on the floor; the cube (5 cm, on the 0.40 m table top) is gripped just
+# above its centre (z 0.425) and let go with its centre 1 cm above where it rests on the pad (0.435).
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_PICK_Z=0.425 PICK_PLACE_PLACE_Z=0.435 PICK_PLACE_GRASP_DZ=0.008 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/cell_world.json exec /root/ws/src/pymoveit2/stack/start.sh"]
+
+[ros2]
+wait_for = "none"
+
+[ros2.publish]
+joint_states = { type = "JointState", groups = ["arm", "fingers"], names = ["panda_joint1", "panda_joint2", "panda_joint3", "panda_joint4", "panda_joint5", "panda_joint6", "panda_joint7", "panda_finger_joint1", "panda_finger_joint2"] }
+
+[ros2.subscribe]
+"panda_arm_controller/follow_joint_trajectory" = { type = "FollowJointTrajectory", group = "arm" }
+"panda_hand_controller/gripper_cmd" = { type = "GripperCommand", group = "fingers" }
+
+[request]
+command = ["python3", "/root/ws/src/pymoveit2/stack/request.py"]
+container = "stack"
+timeout_s = 10
+
+[run.mujoco]
+real_time = true
+warmup_s = 45
