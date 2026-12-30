@@ -1,15 +1,15 @@
-# What Brio tests on every push: in our own table cell (one 5 cm cube, one pad) the Panda picks
-# the cube from the table and puts it on the pad. Earlier three-cube benchmark: bm_393cae862f53.
-# The reach benchmark in Brio's factory room: brio.g1-reach.toml.
-benchmark = "bm_2ce969c4a155"
+# What Brio tests on every push: in Brio's g1-factory room the Panda, on a 0.8 m stand between the
+# two drill tables, carries the drill from one table to the other.
+# Our own cell (one cube, one pad; passed 18 of 18 in run 10): brio.cell.toml.
+benchmark = "bm_31d1438264fc"
 
 [[containers]]
 name = "stack"
 dockerfile = "Dockerfile"
 context = "."
-# Our own cell: the arm stands on the floor; the cube (5 cm, on the 0.40 m table top) is gripped just
-# above its centre (z 0.425) and let go with its centre 1 cm above where it rests on the pad (0.435).
-command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.0 PICK_PLACE_PICK_Z=0.425 PICK_PLACE_PLACE_Z=0.435 PICK_PLACE_GRASP_DZ=0.008 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/cell_world.json exec /root/ws/src/pymoveit2/stack/start.sh"]
+# The drill is held by its top body: 2.7 cm behind its origin along its own x, fingertips 3.5 cm below
+# its top (hand 8.6 cm above the origin), fingers across its y axis as the job's pick_yaw says.
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.8 PICK_PLACE_PICK_Z=0.914 PICK_PLACE_PLACE_Z=0.914 PICK_PLACE_GRASP_DZ=0.086 PICK_PLACE_GRASP_DX=-0.027 PICK_PLACE_RETRY_TURNED=0 PICK_PLACE_STRAIGHT_SPEED=0.3 PICK_PLACE_DROP=0.004 PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/g1_factory_drill.json exec /root/ws/src/pymoveit2/stack/start.sh"]
 
 [ros2]
 wait_for = "none"
