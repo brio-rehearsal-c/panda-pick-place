@@ -1,0 +1,17 @@
+# Franka Emika Panda (MuJoCo Menagerie model) as our MoveIt 2 stack drives it.
+model = "panda.xml"
+job = "job.json"
+
+[groups.arm]
+joints = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "joint7"]
+command = "position"
+start = [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]
+
+[groups.fingers]
+joints = ["finger_joint1", "finger_joint2"]
+command = "position"
+start = [0.04, 0.04]
+
+[bodies]
+hand = "hand"
+base = "link0"

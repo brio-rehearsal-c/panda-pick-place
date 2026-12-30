@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Tabletop pick-and-place with MoveIt 2 through pymoveit2.
+
+Takes jobs {"pick": [x, y, z], "place": [x, y, z]} (metres) from a queue folder (request.py).
+Points are in the frame of the room; `start` ({"robot": [x, y, yaw_deg]}) says where the arm's
+base is in that room, so the points can be brought into the arm's own frame.
+"""
+import glob
+import json
+import math
+import os
+import sys
+import time
+import traceback
+
+from pymoveit2 import GripperCommand, connect
+
+QUEUE = os.environ.get("PICK_PLACE_QUEUE", "/tmp/pick_place_queue")
+BASE_Z = float(os.environ.get("PICK_PLACE_BASE_Z", "0.0"))  # height of panda_link0 in the room
+HOVER = float(os.environ.get("PICK_PLACE_HOVER", "0.12"))  # approach height above a point
+TCP_OFFSET = 0.1034  # panda_link8 / panda_hand -> between the fingertips
+# Hand pointing straight down, fingers opening along the base's y axis.
+DOWN_XYZW = [0.9238795, -0.3826834, 0.0, 0.0]
+READY = [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]
+GRIPPER_ACTION = os.environ.get("PICK_PLACE_GRIPPER_ACTION", "panda_hand_controller/gripper_cmd")
+
+
+def log(node, text):
+    node.get_logger().info(text)
+    print(f"[pick_place] {text}", flush=True)
+
+
+class PickPlace:
+    def __init__(self):
+        self.robot = None
+        for attempt in range(60):
+            try:
+                self.robot = connect("pick_place", timeout_sec=10.0)
+                break
+            except Exception as error:  # MoveIt 2 is not up yet
+                print(f"[pick_place] waiting for MoveIt 2 ({attempt}): {error}", flush=True)
+                time.sleep(2.0)
+        if self.robot is None:
+            raise RuntimeError("MoveIt 2 never came up")
+        self.node = self.robot.node
+        arm = self.robot.arm
+        arm.max_velocity = 0.6
+        arm.max_acceleration = 0.6
+        arm.allowed_planning_time = 3.0
+        arm.num_planning_attempts = 5
+        self.ee = str(arm.end_effector_name)
+        self.tcp_offset = 0.0 if "tcp" in self.ee else TCP_OFFSET
+        self.gripper = GripperCommand(
+            node=self.node,
+            gripper_joint_names=["panda_finger_joint1", "panda_finger_joint2"],
+            open_gripper_joint_positions=0.04,
+            closed_gripper_joint_positions=0.0,
+            max_effort=40.0,
+            ignore_new_calls_while_executing=False,
+            gripper_command_action_name=GRIPPER_ACTION,
+        )
+        self.base = [0.0, 0.0, 0.0]  # x, y, yaw (deg) of the arm's base in the room
+        log(self.node, f"ready: group={arm.group_name} end_effector={self.ee} "
+                       f"base_link={arm.base_link_name} tcp_offset={self.tcp_offset}")
+
+    # -- frames -------------------------------------------------------------------------
+    def to_base(self, p):
+        x, y = float(p[0]) - self.base[0], float(p[1]) - self.base[1]
+        z = (float(p[2]) if len(p) > 2 else BASE_Z) - BASE_Z
+        yaw = math.radians(self.base[2])
+        c, s = math.cos(-yaw), math.sin(-yaw)
+        return [c * x - s * y, s * x + c * y, z]
+
+    # -- motions ------------------------------------------------------------------------
+    def move(self, point, lift=0.0, cartesian=False, what=""):
+        target = [point[0], point[1], point[2] + lift + self.tcp_offset]
+        for attempt in range(3):
+            ok = self.robot.move_to_pose(
+                position=target, quat_xyzw=DOWN_XYZW, cartesian=cartesian and attempt == 0,
+                tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
+            )
+            if ok:
+                log(self.node, f"moved: {what} -> {[round(v, 3) for v in target]}")
+                return True
+            log(self.node, f"move failed ({what}, attempt {attempt}): {self.robot.last_failure()}")
+        return False
+
+    def grip(self, close):
+        try:
+            sent = self.gripper.close() if close else self.gripper.open()
+            done = self.gripper.wait_until_executed(timeout_sec=6.0)
+            log(self.node, f"gripper {'close' if close else 'open'}: sent={sent} done={done}")
+        except Exception as error:
+            log(self.node, f"gripper error: {type(error).__name__}: {error}")
+        time.sleep(0.5)
+
+    def run(self, request):
+        log(self.node, f"request: {json.dumps(request)}")
+        start = request.get("start") or {}
+        if isinstance(start, dict) and start:
+            pose = start.get(request.get("robot") or "robot") or next(iter(start.values()))
+            self.base = [float(pose[0]), float(pose[1]), float(pose[2]) if len(pose) > 2 else 0.0]
+            log(self.node, f"base in the room: {self.base}")
+        job = request.get("job") or {}
+        if "pick" not in job or "place" not in job:
+            log(self.node, f"no pick/place in job: {job!r}")
+            return False
+        pick, place = self.to_base(job["pick"]), self.to_base(job["place"])
+        log(self.node, f"pick {pick} place {place} (arm frame)")
+        self.grip(close=False)
+        steps = [
+            lambda: self.move(pick, HOVER, what="above pick"),
+            lambda: self.move(pick, 0.0, cartesian=True, what="down to pick"),
+            lambda: (self.grip(close=True), True)[1],
+            lambda: self.move(pick, HOVER, cartesian=True, what="lift"),
+            lambda: self.move(place, HOVER, what="above place"),
+            lambda: self.move(place, 0.01, cartesian=True, what="down to place"),
+            lambda: (self.grip(close=False), True)[1],
+            lambda: self.move(place, HOVER, cartesian=True, what="retreat"),
+        ]
+        for step in steps:
+            if not step():
+                log(self.node, "job FAILED")
+                return False
+        log(self.node, "job DONE")
+        return True
+
+    def home(self):
+        ok = self.robot.move_to_configuration(READY, timeout_sec=40.0)
+        log(self.node, f"home: {ok}")
+        return ok
+
+
+def main() -> int:
+    os.makedirs(QUEUE, exist_ok=True)
+    server = PickPlace()
+    once = "--once" in sys.argv
+    log(server.node, f"waiting for jobs in {QUEUE}")
+    while True:
+        files = sorted(glob.glob(os.path.join(QUEUE, "*.json")))
+        if not files:
+            time.sleep(0.1)
+            continue
+        # Only the newest job matters: a new test has begun.
+        for old in files[:-1]:
+            os.remove(old)
+        path = files[-1]
+        try:
+            with open(path) as f:
+                request = json.load(f)
+            os.remove(path)
+            ok = server.run(request)
+        except Exception:
+            traceback.print_exc()
+            ok = False
+        if once:
+            return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
