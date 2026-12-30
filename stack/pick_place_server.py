@@ -21,6 +21,8 @@ HOVER = float(os.environ.get("PICK_PLACE_HOVER", "0.12"))  # approach height abo
 GRASP_DZ = float(os.environ.get("PICK_PLACE_GRASP_DZ", "0.0"))  # grip this far above the point given
 # Direction the fingers open along, as an angle in the room (deg): 90 = the room's y axis.
 FINGER_AXIS_DEG = float(os.environ.get("PICK_PLACE_FINGER_AXIS_DEG", "90.0"))
+PRESS_DEPTH = float(os.environ.get("PICK_PLACE_PRESS_DEPTH", "0.01"))  # how far past the point to push
+PRESS_HOLD_S = float(os.environ.get("PICK_PLACE_PRESS_HOLD_S", "1.0"))
 TCP_OFFSET = 0.1034  # panda_link8 / panda_hand -> between the fingertips
 # Hand pointing straight down, fingers opening along the base's y axis.
 DOWN_XYZW = [0.9238795, -0.3826834, 0.0, 0.0]
@@ -113,6 +115,8 @@ class PickPlace:
             self.base = [float(pose[0]), float(pose[1]), float(pose[2]) if len(pose) > 2 else 0.0]
             log(self.node, f"base in the room: {self.base}")
         job = request.get("job") or {}
+        if "press" in job:
+            return self.press(job["press"])
         if "pick" not in job or "place" not in job:
             log(self.node, f"no pick/place in job: {job!r}")
             return False
@@ -133,6 +137,38 @@ class PickPlace:
             if not step():
                 log(self.node, "job FAILED")
                 return False
+        log(self.node, "job DONE")
+        return True
+
+    def press(self, point):
+        """Push a point (a button) with the closed fingertips, coming at it horizontally from the base."""
+        p = self.to_base(point)
+        phi = math.atan2(p[1], p[0])
+        d = [math.cos(phi), math.sin(phi)]
+        a = math.sqrt(0.5)
+        s, c = math.sin(phi / 2.0), math.cos(phi / 2.0)
+        quat = [-s * a, c * a, s * a, c * a]  # hand pointing along d, level
+        reach = self.tcp_offset + 0.012 if self.tcp_offset else 0.0  # link8 -> very tip of the fingers
+        self.grip(close=True)
+        for what, along, cartesian in (("before the button", -0.10, False),
+                                       ("press", PRESS_DEPTH, True),
+                                       ("back off", -0.10, True)):
+            target = [p[0] + d[0] * (along - reach), p[1] + d[1] * (along - reach), p[2]]
+            ok = False
+            for attempt in range(3):
+                ok = self.robot.move_to_pose(
+                    position=target, quat_xyzw=quat, cartesian=cartesian and attempt == 0,
+                    tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
+                )
+                if ok:
+                    break
+                log(self.node, f"move failed ({what}, attempt {attempt}): {self.robot.last_failure()}")
+            if not ok:
+                log(self.node, "job FAILED")
+                return False
+            log(self.node, f"moved: {what} -> {[round(v, 3) for v in target]}")
+            if what == "press":
+                time.sleep(PRESS_HOLD_S)
         log(self.node, "job DONE")
         return True
 
