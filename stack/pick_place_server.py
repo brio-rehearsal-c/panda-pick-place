@@ -40,6 +40,15 @@ PLACE_Z = os.environ.get("PICK_PLACE_PLACE_Z", "")
 # How free-space moves are planned: "pilz" = Pilz PTP (the same path every time; OMPL only if
 # that path is not possible), "ompl" = OMPL's sampling planner (a different path every time).
 PLANNER = os.environ.get("PICK_PLACE_PLANNER", "pilz")
+# Gripping something that is not a plain block (a drill): where to hold it, along its own x axis
+# from the point the job gives (m); the job's "pick_yaw" (rad, about z, room frame) says how it is turned.
+GRASP_DX = float(os.environ.get("PICK_PLACE_GRASP_DX", "0.0"))
+# If the fingers close on nothing, try once more turned a quarter (right for cubes, wrong for a drill).
+RETRY_TURNED = os.environ.get("PICK_PLACE_RETRY_TURNED", "1") == "1"
+# Speed (0-1) of the straight moves down onto and up from a thing; empty = as fast as other moves.
+STRAIGHT_SPEED = os.environ.get("PICK_PLACE_STRAIGHT_SPEED", "")
+# How far above its resting height a thing is let go (m).
+DROP = float(os.environ.get("PICK_PLACE_DROP", "0.01"))
 TCP_OFFSET = 0.1034  # panda_link8 / panda_hand -> between the fingertips
 # Hand pointing straight down, fingers opening along the base's y axis.
 DOWN_XYZW = [0.9238795, -0.3826834, 0.0, 0.0]
@@ -84,6 +93,8 @@ class PickPlace:
         )
         self.base = [0.0, 0.0, 0.0]  # x, y, yaw (deg) of the arm's base in the room
         self.finger_axis = FINGER_AXIS_DEG
+        self.axis0 = FINGER_AXIS_DEG  # finger axis for this job (room, deg)
+        self.flip = 0.0  # 0 or 180: which of the two equal grasps keeps the wrist inside its range
         self.scene_for = None
         log(self.node, f"ready: group={arm.group_name} end_effector={self.ee} "
                        f"base_link={arm.base_link_name} tcp_offset={self.tcp_offset}")
@@ -108,6 +119,7 @@ class PickPlace:
         theta = self.finger_axis - self.base[2] + 90.0  # yaw of the hand in the arm's frame
         psi = theta - 45.0  # panda_link8 is 45 deg off the hand
         psi = (psi + 45.0 + 90.0) % 180.0 - 90.0 - 45.0  # the equivalent grasp nearest the usual one
+        psi += self.flip
         half = math.radians(psi) / 2.0
         return [math.cos(half), math.sin(half), 0.0, 0.0]
 
@@ -156,13 +168,15 @@ class PickPlace:
     def grasp(self, pick):
         """Grip what is at `pick`; if the fingers close on nothing, try again turned a quarter."""
         hover = None
-        for turn in (0.0, 90.0):
-            self.finger_axis = FINGER_AXIS_DEG + turn
+        for turn in ((0.0, 90.0) if RETRY_TURNED else (0.0,)):
+            self.finger_axis = self.axis0 + turn
             hover = self.approach(pick, "pick")
             if hover is None:
                 return None
+            self.arm_at_rest()
             if not self.move(pick, 0.0, cartesian=True, what="down to pick"):
                 return None
+            self.arm_at_rest()
             self.grip(close=True)
             gap = self.finger_gap()
             log(self.node, f"finger gap after closing: {gap}")
@@ -182,7 +196,7 @@ class PickPlace:
             if self.superseded():
                 log(self.node, 'a newer job is waiting; dropping this one')
                 return False
-            straight = cartesian and attempt == 0
+            straight = cartesian and (attempt == 0 or bool(STRAIGHT_SPEED))
             planner = "pilz" if PLANNER == "pilz" and attempt == 0 else "ompl"
             self.use_planner(planner)
             if planner == "pilz" and not straight:
@@ -192,10 +206,16 @@ class PickPlace:
                     log(self.node, f"Pilz PTP error: {type(error).__name__}: {error}")
                     ok = False
             else:
-                ok = self.robot.move_to_pose(
-                    position=target, quat_xyzw=self.down_xyzw(), cartesian=straight,
-                    tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
-                )
+                speed = self.robot.arm.max_velocity
+                if straight and STRAIGHT_SPEED:
+                    self.robot.arm.max_velocity = float(STRAIGHT_SPEED)
+                try:
+                    ok = self.robot.move_to_pose(
+                        position=target, quat_xyzw=self.down_xyzw(), cartesian=straight,
+                        tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
+                    )
+                finally:
+                    self.robot.arm.max_velocity = speed
             self.use_planner("ompl")
             if ok:
                 how = "straight line" if straight else planner
@@ -215,6 +235,8 @@ class PickPlace:
                 index = [list(state.name).index(n) for n in names]
                 speed = max((abs(state.velocity[i]) for i in index), default=0.0) if state.velocity else 0.0
                 if speed < 0.01 or time.monotonic() > end:
+                    if speed >= 0.01:
+                        log(self.node, f"arm still moving after {wait_s} s (joint speed {speed:.3f})")
                     return [float(state.position[i]) for i in index]
             except Exception:
                 if time.monotonic() > end:
@@ -254,13 +276,32 @@ class PickPlace:
             self.base = [float(pose[0]), float(pose[1]), float(pose[2]) if len(pose) > 2 else 0.0]
             log(self.node, f"base in the room: {self.base}")
         job = request.get("job") or {}
+        if job.get("home"):
+            return self.home()
         if "press" in job:
             self.add_obstacles()
             return self.press(job["press"])
         if "pick" not in job or "place" not in job:
             log(self.node, f"no pick/place in job: {job!r}")
             return False
-        pick, place = self.to_base(job["pick"]), self.to_base(job["place"])
+        yaw = float(job.get("pick_yaw") or 0.0)
+        shift = [GRASP_DX * math.cos(yaw), GRASP_DX * math.sin(yaw), 0.0]
+        pick = self.to_base([a + b for a, b in zip(job["pick"], shift)])
+        place = self.to_base([a + b for a, b in zip(job["place"], shift)])
+        self.axis0 = self.finger_axis = FINGER_AXIS_DEG + math.degrees(yaw)
+        # The two grasps half a turn apart are the same to the fingers; take the one that keeps the
+        # last joint furthest from its limits at both ends (joint 7 ~ bearing of the point - hand yaw).
+        self.flip, best = 0.0, None
+        for flip in (0.0, 180.0, -180.0):
+            self.flip = 0.0
+            half = math.atan2(self.down_xyzw()[1], self.down_xyzw()[0])
+            psi = math.degrees(2.0 * half) + flip
+            worst = max(abs(math.degrees(math.atan2(p[1], p[0])) - psi) for p in (pick, place))
+            if best is None or worst < best[0]:
+                best = (worst, flip)
+        self.flip = best[1]
+        log(self.node, f"pick_yaw {yaw:.4f} rad; finger axis {self.axis0:.1f} deg (room); "
+                       f"grasp turned {self.flip:.0f}; joint 7 at most about {best[0]:.0f} deg")
         if PICK_Z:
             pick[2] = float(PICK_Z) - BASE_Z
         if PLACE_Z:
@@ -273,10 +314,11 @@ class PickPlace:
             return False
         ok = (
             self.approach(place, "place") is not None
-            and self.move(place, 0.01, cartesian=True, what="down to place")
+            and self.move(place, DROP, cartesian=True, what="down to place")
         )
+        self.arm_at_rest()
         self.grip(close=False)
-        self.finger_axis = FINGER_AXIS_DEG
+        self.finger_axis = self.axis0
         if not ok:
             log(self.node, "job FAILED")
             return False

@@ -25,6 +25,18 @@ PICK_PLACE_PRESS_MODE=reach PICK_PLACE_BASE_Z=0.5 timeout 120 python3 -u "${HERE
 python3 "${HERE}/request.py" '{"robot":"robot","instruction":"smoke","job":{"pick":[1.5,1.0,0.65],"place":[1.3,1.4,0.65]},"start":{"robot":[1.0,1.0,0.0]}}'
 PICK_PLACE_BASE_Z=0.2 timeout 240 python3 -u "${HERE}/pick_place_server.py" --once --ros-args -p use_sim_time:=false \
   || { echo "SMOKE FAILED (pick and place, arm moved and turned)"; tail -n 150 /tmp/move_group.log; exit 1; }
+home() {
+  python3 "${HERE}/request.py" '{"robot":"robot","instruction":"home","job":{"home":true},"start":{"robot":[0.0,0.0,0.0]}}'
+  timeout 120 python3 -u "${HERE}/pick_place_server.py" --once --ros-args -p use_sim_time:=false || { echo "SMOKE FAILED (home)"; exit 1; }
+}
+home
+# The drill of Brio's g1-factory room: turned a little, held 2.7 cm off its origin, carried to the other table.
+python3 "${HERE}/request.py" '{"robot":"robot","instruction":"drill","job":{"pick":[-2.80,0.02,0.914],"pick_yaw":0.12,"place":[-3.3,0.9,0.914]},"start":{"robot":[-3.29,0.36,44.0]}}'
+PICK_PLACE_BASE_Z=0.8 PICK_PLACE_GRASP_DZ=0.086 PICK_PLACE_GRASP_DX=-0.027 PICK_PLACE_RETRY_TURNED=0 \
+  PICK_PLACE_STRAIGHT_SPEED=0.3 PICK_PLACE_DROP=0.004 PICK_PLACE_OBSTACLES_FILE="${HERE}/g1_factory_drill.json" \
+  timeout 240 python3 -u "${HERE}/pick_place_server.py" --once --ros-args -p use_sim_time:=false \
+  || { echo "SMOKE FAILED (drill)"; tail -n 150 /tmp/move_group.log; exit 1; }
+home
 # Our own cell exactly as Brio runs it: table and pad known to the planner, Pilz PTP between points.
 python3 "${HERE}/request.py" '{"robot":"robot","instruction":"cell","job":{"pick":[0.58,-0.22,0.425],"place":[0.5,0.25,0.435]},"start":{"robot":[0.0,0.0,0.0]}}'
 if PICK_PLACE_BASE_Z=0.0 PICK_PLACE_PICK_Z=0.425 PICK_PLACE_PLACE_Z=0.435 PICK_PLACE_GRASP_DZ=0.008 \
