@@ -165,7 +165,8 @@ def main() -> int:
             traceback.print_exc()
             ok = False
         if once:
-            return 0 if ok else 1
+            sys.stdout.flush()
+            os._exit(0 if ok else 1)  # skip rclpy teardown, which aborts
 
 
 if __name__ == "__main__":
