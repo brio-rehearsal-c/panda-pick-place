@@ -185,10 +185,17 @@ class PickPlace:
             straight = cartesian and attempt == 0
             planner = "pilz" if PLANNER == "pilz" and attempt == 0 else "ompl"
             self.use_planner(planner)
-            ok = self.robot.move_to_pose(
-                position=target, quat_xyzw=self.down_xyzw(), cartesian=straight,
-                tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
-            )
+            if planner == "pilz" and not straight:
+                try:
+                    ok = self.move_ptp(target)
+                except Exception as error:
+                    log(self.node, f"Pilz PTP error: {type(error).__name__}: {error}")
+                    ok = False
+            else:
+                ok = self.robot.move_to_pose(
+                    position=target, quat_xyzw=self.down_xyzw(), cartesian=straight,
+                    tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=40.0,
+                )
             self.use_planner("ompl")
             if ok:
                 how = "straight line" if straight else planner
@@ -196,6 +203,39 @@ class PickPlace:
                 return True
             log(self.node, f"move failed ({what}, attempt {attempt}): {self.robot.last_failure()}")
         return False
+
+    def arm_at_rest(self, wait_s=2.0):
+        """Wait until the arm has stopped; its joint positions (None if they are not known)."""
+        arm = self.robot.arm
+        names = list(arm.joint_names)
+        end = time.monotonic() + wait_s
+        while True:
+            state = arm.joint_state
+            try:
+                index = [list(state.name).index(n) for n in names]
+                speed = max((abs(state.velocity[i]) for i in index), default=0.0) if state.velocity else 0.0
+                if speed < 0.01 or time.monotonic() > end:
+                    return [float(state.position[i]) for i in index]
+            except Exception:
+                if time.monotonic() > end:
+                    return None
+            time.sleep(0.05)
+
+    def move_ptp(self, target):
+        """Pilz PTP: the same path every time. Pilz only plans from a start state with no speed
+        at all, and a simulated arm never reports exactly zero, so the start state is the arm's
+        joint positions once it has stopped, with zero speed."""
+        arm = self.robot.arm
+        start = self.arm_at_rest()
+        if start is None:
+            return False
+        trajectory = arm.plan(
+            position=target, quat_xyzw=self.down_xyzw(), start_joint_state=start,
+            tolerance_position=0.005, tolerance_orientation=0.02, timeout_sec=10.0,
+        )
+        if trajectory is None:
+            return False
+        return bool(arm.execute(trajectory)) and bool(arm.wait_until_executed(timeout_sec=40.0))
 
     def grip(self, close):
         try:
