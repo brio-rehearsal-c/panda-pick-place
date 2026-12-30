@@ -290,10 +290,21 @@ class PickPlace:
         if PRESS_MODE == "reach":
             # Bring the hand itself (panda_hand's origin, where link8 is) to the point, hand down, and stay.
             for attempt in range(3):
-                if self.robot.move_to_pose(position=p, quat_xyzw=self.down_xyzw(),
-                                           tolerance_position=0.003, tolerance_orientation=0.02,
-                                           timeout_sec=40.0):
-                    log(self.node, f"moved: reach -> {[round(v, 3) for v in p]}; holding")
+                planner = "pilz" if PLANNER == "pilz" and attempt == 0 else "ompl"
+                self.use_planner(planner)
+                try:
+                    if planner == "pilz":
+                        ok = self.move_ptp(p)
+                    else:
+                        ok = self.robot.move_to_pose(position=p, quat_xyzw=self.down_xyzw(),
+                                                     tolerance_position=0.003, tolerance_orientation=0.02,
+                                                     timeout_sec=40.0)
+                except Exception as error:
+                    log(self.node, f"reach error: {type(error).__name__}: {error}")
+                    ok = False
+                self.use_planner("ompl")
+                if ok:
+                    log(self.node, f"moved: reach -> {[round(v, 3) for v in p]} ({planner}); holding")
                     log(self.node, "job DONE")
                     return True
                 log(self.node, f"move failed (reach, attempt {attempt}): {self.robot.last_failure()}")

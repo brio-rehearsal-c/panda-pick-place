@@ -1,0 +1,29 @@
+# Reaching points in open air over a drill table in Brio's g1-factory room (nothing there fits a
+# Panda hand, so no pick-and-place). To test this instead of our own cell, save it as brio.toml.
+benchmark = "BENCHMARK"
+
+[[containers]]
+name = "stack"
+dockerfile = "Dockerfile"
+context = "."
+# The arm stands on a 0.8 m stand between the two drill tables; it brings its hand to the point and stays.
+command = ["bash", "-c", "PICK_PLACE_BASE_Z=0.8 PICK_PLACE_PRESS_MODE=reach PICK_PLACE_OBSTACLES_FILE=/root/ws/src/pymoveit2/stack/g1_factory_drill.json exec /root/ws/src/pymoveit2/stack/start.sh"]
+
+[ros2]
+wait_for = "none"
+
+[ros2.publish]
+joint_states = { type = "JointState", groups = ["arm", "fingers"], names = ["panda_joint1", "panda_joint2", "panda_joint3", "panda_joint4", "panda_joint5", "panda_joint6", "panda_joint7", "panda_finger_joint1", "panda_finger_joint2"] }
+
+[ros2.subscribe]
+"panda_arm_controller/follow_joint_trajectory" = { type = "FollowJointTrajectory", group = "arm" }
+"panda_hand_controller/gripper_cmd" = { type = "GripperCommand", group = "fingers" }
+
+[request]
+command = ["python3", "/root/ws/src/pymoveit2/stack/request.py"]
+container = "stack"
+timeout_s = 10
+
+[run.mujoco]
+real_time = true
+warmup_s = 45
